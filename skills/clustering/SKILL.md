@@ -129,7 +129,7 @@ The orchestrator then:
    answer is `review`/`abstain`, re-examine the numbers against the decision
    procedure (usually a missing group refit, per-group n in the AICc, or a
    group with red χ² ≤ 1 being split) and only then report. Never let a jev
-   `act` override a failed red χ² gate or a failed group refit. The script exits 2 with a `jev_state:` message when `--groups` logs do not partition the full fit (disjoint, all residues, same total n) or a log is unreadable - fix the inputs, never hand-build the state; undefined numbers appear as null.
+   `act` override a failed red χ² gate or a failed group refit. The script exits 2 with a `jev_state:` message when `--groups` logs do not partition the full fit (disjoint, all residues, same total n, at least two logs), a log is unreadable, or a log holds more than one fit (write each run with `>`, never `>>`) - fix the inputs, never hand-build the state; undefined numbers appear as null.
    - K-group hypothesis: `--groups` one group-fit log per group.
    - One main cluster + individuals (Step 3): `--groups` the exclusion-refit log plus one single-residue fit log per excluded residue (run those single-residue fits in the same wave as the exclusion refit); the hypothesis key then reads `K<shared>_plus_individuals_global` and lists `shared_groups` and `individuals`.
    - Several K hypotheses: repeat `--groups` in one call, one set per hypothesis, e.g. `fit-full.log --groups fit-gA.log fit-gB.log --groups fit-gA.log fit-gB.log fit-gC.log`; each set is one hypothesis in the same state.

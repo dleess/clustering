@@ -4,7 +4,7 @@
 
 ## OVERVIEW
 
-Claude/Codex plugin (`clustering`, v0.2.2) that answers "how many clusters of residues share one exchange model?" for NMR global fits produced by sherekhan (`github.com/deepnmr/sherekhan`). The skill runs fits, applies AICc/chi2 decision rules, and cross-checks the result with a jev judgment model via a state JSON built by `jev_state.py`.
+Claude/Codex plugin (`clustering`, v0.2.3) that answers "how many clusters of residues share one exchange model?" for NMR global fits produced by sherekhan (`github.com/deepnmr/sherekhan`). The skill runs fits, applies AICc/chi2 decision rules, and cross-checks the result with a jev judgment model via a state JSON built by `jev_state.py`.
 
 ## STRUCTURE
 
@@ -47,7 +47,8 @@ clustering/
 - `InputError`: bad input; the CLI prints `jev_state: <msg>` and exits 2.
 - `read_block(text, name)`: extracts a named JSON block from a sherekhan fit log (also accepts a block on the last line without newline).
 - `finite_or_none(x, nd=None)`: rounds finite numbers; returns `None` for None/nan/inf.
-- `load_fit(path)`: parses one fit log into per-residue and global fields; `global.kex` falls back to `model_comparison` when the jackknife is absent.
+- `load_fit(path)`: reads one log holding exactly one fit; unreadable or malformed content becomes `InputError`.
+- `parse_fit(path, text)`: parses the log text into per-residue and global fields; `global.kex` falls back to `model_comparison` when the jackknife is absent.
 - `aicc(chi2, k, n)`: AICc; `None` when n-k-1 <= 0.
 - `resolve_keys(paths)`: maps each input to a unique key (basename, or normalized path when basenames collide).
 - `check_partition(full, groups)`: validates that the group fits partition the full fit's residues.
@@ -55,7 +56,7 @@ clustering/
 - `hypothesis_name(h, n_groups)`: `K{n}_global` for shared clusters only, `K{shared}_plus_individuals_global` when single-residue groups are present (matches the jev structure options).
 - `rel_se_below(entry, limit)`: true when a group is preferred global with a non-null relative SE below `limit`.
 - `unique_name(name, taken)`: suffixes `_2`, `_3`, ... for repeated hypothesis names.
-- `derive(full, hyp_groups)`: builds the `derived` block (gate, hypothesis validity, delta AICc, selected, needs_more_fits).
+- `derive(full, hyp_groups)`: builds the `derived` block (gate, hypothesis validity, delta AICc, selected, needs_more_fits). When the gate fails, `K1_global` is selected only if a valid split was tested and none has a lower AICc.
 - `build_state(paths, group_sets=())`: `paths[0]` is the full fit; each set in `group_sets` is one K-global hypothesis.
 - `parse_argv(args)`: splits argv into `(paths, [group_set, ...])` on every `--groups`.
 - `main(argv) -> int`: CLI dispatch; returns the exit code.

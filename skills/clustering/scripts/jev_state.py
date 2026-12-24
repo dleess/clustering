@@ -49,7 +49,17 @@ def load_fit(path):
             text = fh.read()
     except OSError as e:
         raise InputError(f"{path}: cannot read ({e.strerror})") from e
+    except UnicodeDecodeError as e:
+        raise InputError(f"{path}: not a text log") from e
+    if text.count("##### model_comparison\n") > 1:
+        raise InputError(f"{path}: more than one fit in the log")
+    try:
+        return parse_fit(path, text)
+    except (AttributeError, KeyError, TypeError) as e:
+        raise InputError(f"{path}: unexpected fit log content ({type(e).__name__}: {e})") from e
 
+
+def parse_fit(path, text):
     def json_block(name):
         try:
             return read_block(text, name)
@@ -69,7 +79,7 @@ def load_fit(path):
     se = jk.get("se")
     if se is not None and se < 0:
         raise InputError(f"{path}: negative jackknife standard error")
-    rel_se = finite_or_none(100 * se / kex, 2) if kex and se is not None else None
+    rel_se = finite_or_none(100 * se / kex, 2) if kex and kex > 0 and se is not None else None
     kex_global = kex or (mc["per_residue"][0].get("kex_global") if mc["per_residue"] else None)
     rows = [
         {
@@ -217,9 +227,11 @@ def derive(full, hyp_groups):
         ranked = [
             (v["aicc"], name)
             for name, v in hyps.items()
-            if name != "K1_global" and v["valid"] and v["aicc"] is not None
+            if v["valid"] and v["aicc"] is not None
         ]
-        selected = min(ranked, key=lambda c: c[0])[1] if ranked else None
+        # K1 failed the gate, so it can only win against a valid split.
+        split_tested = any(name != "K1_global" for _, name in ranked)
+        selected = min(ranked, key=lambda c: c[0])[1] if split_tested else None
     return {
         "full_fit_gate": gate,
         "hypotheses": hyps,
@@ -254,11 +266,17 @@ def build_state(paths, group_sets=()):
     for s in sets:
         gs = [state[key[os.path.normpath(f)]] for f in s]
         check_partition(full, gs)
+        if len(gs) == 1:
+            raise InputError("--groups needs at least two logs: one group is the full fit")
         h = hypothesis_entry(gs, n)
         name = unique_name(hypothesis_name(h, len(gs)), hyp)
         hyp[name] = h
         hyp_groups[name] = gs
-    state[f"hypotheses_total_n_{n}"] = hyp
+    hyp_key = f"hypotheses_total_n_{n}"
+    for name in (hyp_key, "derived"):
+        if name in state:
+            raise InputError(f"log name {name} is reserved; rename the file")
+    state[hyp_key] = hyp
     state["derived"] = derive(full, hyp_groups)
     return state
 
@@ -434,6 +452,24 @@ def _selfcheck():
         os.makedirs(os.path.dirname(none))
         put(none, "junk\n")  # deliberately has no model_comparison block
         assert "no model_comparison block" in raises(lambda: build_state([none]))
+        twice = os.path.join(d, "twice.log")
+        put(twice, log_text(mc) + log_text(mc))
+        assert "more than one fit" in raises(lambda: build_state([twice]))
+        binary = os.path.join(d, "binary.log")
+        with open(binary, "wb") as fh:
+            fh.write(b"\xff\xfe")
+        assert "not a text log" in raises(lambda: build_state([binary]))
+        for i, broken in enumerate(([], {"per_residue": []}, dict(mc, per_residue=[{"label": "R1"}]),
+                                    dict(mc, **{"global": dict(mc["global"], chi2="100")}))):
+            p = write_log(os.path.join(d, f"broken{i}.log"), broken)
+            assert "unexpected fit log content" in raises(lambda p=p: build_state([p]))
+        whole = group(os.path.join(d, "whole.log"), ["R1", "R2"], 60, "global", 16)
+        assert "at least two logs" in raises(lambda: build_state([full], [whole]))
+        reserved = write_log(os.path.join(d, "derived"), mc)
+        assert "reserved" in raises(lambda: build_state([reserved]))
+        negative_kex = write_log(os.path.join(d, "negative-kex.log"), dict(mc, preferred="global"),
+                                 {"kex_full": -800.0, "se": 16.0, "per_residue": []})
+        assert build_state([negative_kex])["derived"]["selected"] is None
     import contextlib
     import io
 
@@ -474,10 +510,15 @@ def _selfcheck():
         gc = group(at("gc"), ["R1"], 20)
         gd = group(at("gd"), ["R2"], 20)
         ge = group(at("ge"), ["R3"], 20)
-        d_two = build_state([full3], [[good, single], [gc, gd, ge]])["derived"]
+        poor_k1 = dict(mc3, **{"global": dict(mc["global"], chi2=400.0, aicc=424.5)})
+        poor = write_log(at("poor"), poor_k1)
+        d_two = build_state([poor], [[good, single], [gc, gd, ge]])["derived"]
         assert d_two["hypotheses"]["K1_plus_individuals_global"]["valid"]
         assert d_two["hypotheses"]["K0_plus_individuals_global"]["valid"]
         assert d_two["selected"] == "K1_plus_individuals_global"
+        d_low = build_state([full3], [[good, single]])["derived"]
+        assert d_low["hypotheses"]["K1_plus_individuals_global"]["delta_aicc_vs_K1"] > 0
+        assert d_low["selected"] == "K1_global" and d_low["needs_more_fits"] is False
 
         g1 = group(at("g1"), ["R1"], 30)
         g2 = group(at("g2"), ["R2"], 30)
